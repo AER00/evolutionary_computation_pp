@@ -67,8 +67,8 @@ def plot_chart(
     coefficient = correlation(objectives, similarities)
 
     apply_theme()
-    fig, ax = plt.subplots(figsize=(6.3, 4.3))
-    fig.subplots_adjust(left=0.13, right=0.97, bottom=0.15, top=0.82)
+    fig, ax = plt.subplots(figsize=(6.3, 4.4))
+    fig.subplots_adjust(left=0.13, right=0.97, bottom=0.15, top=0.80)
     ax.scatter(
         objectives,
         similarities,
@@ -80,14 +80,14 @@ def plot_chart(
     )
     ax.set_xlabel("objective value (lower is better)")
     ax.set_ylabel(f"{VERSIONS[version][2]} {MEASURES[measure]}")
-    ax.set_title(f"{instance}: {MEASURES[measure]}", loc="left", pad=10)
+    ax.set_title(f"{instance}: {MEASURES[measure]}", loc="left", pad=28)
     ax.text(
-        0, 1.035, VERSIONS[version][0],
+        0, 1.025, VERSIONS[version][0],
         transform=ax.transAxes, fontsize=8.5, color=INK_MUTED, ha="left",
     )
     r_text = "undefined" if coefficient is None else f"{coefficient:.4f}"
     ax.text(
-        0.98, 1.035, f"Pearson r = {r_text} · n = {len(objectives)}",
+        0.98, 1.025, f"Pearson r = {r_text} · n = {len(objectives)}",
         transform=ax.transAxes, fontsize=8.5, color=INK_SECONDARY, ha="right",
     )
     ax.grid(axis="both", zorder=0)
@@ -125,7 +125,7 @@ def main() -> None:
 
     args.correlations.parent.mkdir(parents=True, exist_ok=True)
     with args.correlations.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
+        writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["instance", "similarity_version", "measure", "n", "pearson_r"])
         for instance, version, measure, count, coefficient in rows:
             writer.writerow([instance, version, measure, count,

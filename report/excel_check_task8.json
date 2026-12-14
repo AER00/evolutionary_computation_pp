@@ -1,0 +1,37 @@
+{
+ "checker": "Solution checker.xlsx",
+ "runs": [
+  {
+   "method": "ILS-reference",
+   "instance": "TSPA.csv",
+   "iteration": 0,
+   "valid": true,
+   "solver_objective": 71484,
+   "excel_objective": 71484,
+   "objective_matches": true,
+   "solver_tour_len": 21301,
+   "excel_tour_len": 21301,
+   "solver_node_cost": 50183,
+   "excel_node_cost": 50183,
+   "components_match": true
+  },
+  {
+   "method": "ILS-reference",
+   "instance": "TSPB.csv",
+   "iteration": 0,
+   "valid": true,
+   "solver_objective": 48150,
+   "excel_objective": 48150,
+   "objective_matches": true,
+   "solver_tour_len": 18783,
+   "excel_tour_len": 18783,
+   "solver_node_cost": 29367,
+   "excel_node_cost": 29367,
+   "components_match": true
+  }
+ ],
+ "totals": {
+  "checked": 2,
+  "failing": 0
+ }
+}
