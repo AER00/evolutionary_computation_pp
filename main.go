@@ -16,6 +16,7 @@ import (
 	"OE/task5"
 	"OE/task6"
 	"OE/task7"
+	"OE/task9"
 )
 
 // group aggregates the runs of one strategy on one instance.
@@ -274,6 +275,17 @@ func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64)
 				l := task7.NewLNS(d.name, d.op, useLS, budget, regretWeight)
 				methods = append(methods, timeLimited{l, l.Iterations})
 			}
+		}
+
+		// Hybrid Evolutionary Algorithm variants (Task 9)
+		heaConfigs := []*task9.HEA{
+			task9.NewHEA("Op1-CommonSubpaths", task9.RecombineCommonSubpaths, true, budget),
+			task9.NewHEA("Op2-LNSRepair", task9.RecombineLNSRepair(regretWeight), true, budget),
+			task9.NewHEA("Op2-LNSRepair", task9.RecombineLNSRepair(regretWeight), false, budget),
+			task9.NewHEA("Op3-GreedySubpaths(ours)", task9.RecombineGreedySubpaths, true, budget),
+		}
+		for _, h := range heaConfigs {
+			methods = append(methods, timeLimited{h, h.Iterations})
 		}
 
 		for _, m := range methods {
