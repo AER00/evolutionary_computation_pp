@@ -3,9 +3,9 @@
 - 160296: Paweł Laszczyk
 - 160314: Ashley Jurga
 
-**Solver revision:** `db8d319` (Task 9 HEA implementation). The working tree adds this report, the
+**Solver revision:** `db8d319` (Task 9 HEA implementation). The commit `99fbdcc` adds this report, the
 report generator `tools/make_report_task9.py`, the figures in `report/figures_task9/` and the run
-export `results_task9.json`; the solver itself is unchanged.<br>
+export `results_task9.json`; the solver itself is unchanged from `db8d319`.<br>
 **Source code link**: [GitHub](https://github.com/AER00/evolutionary_computation_pp)<br>
 **Instances:** `TSPA.csv`, `TSPB.csv` — 200 nodes each<br>
 **Methods:** a steady-state hybrid evolutionary algorithm (HEA) with an elite population of 20, uniform
@@ -39,10 +39,11 @@ values are integers. A solution is stored as the list of selected nodes in visit
 connects back to the first one.
 
 Task 9 introduces a **population-based** outer loop. MSLS, ILS and LNS all keep a single current
-solution. The HEA keeps a small **elite population of 20 local optima**, recombines two parents chosen
-at random and uses the offspring to replace the worst individual in the population. The local search
-from the earlier tasks is still the engine that turns a recombined solution into a local optimum. The
-goal is to see whether mixing good solutions from different runs gives better and more stable results
+solution. The HEA uses a small **elite population with a target size of 20**, initialized with local
+optima, recombines two parents chosen at random and replaces the worst individual if the offspring is
+better and has a distinct objective. The `+LS` variants improve every offspring to a local optimum;
+the no-LS variant can admit offspring that are not local optima. The goal is to see whether mixing
+good solutions from different runs gives better and more stable results
 than the single-trajectory methods from Tasks 6 and 7.
 
 ## 2. Methods
@@ -50,17 +51,18 @@ than the single-trajectory methods from Tasks 6 and 7.
 ### 2.1 The HEA template
 
 The algorithm is steady-state: one offspring is produced per iteration, and the population size never
-changes. The initial population is built once with local search, and then the main loop runs until the
-time budget elapses:
+changes after initialization. The initial population is built once with local search, and then the
+main loop runs until the time budget elapses:
 
 ```
 HEA(p, budget, popSize = 20, useLS, recombine):
     start ← now()
     rng   ← seeded generator
 
-    pop ← initPopulation(p, 20)          # 20 distinct local optima
+    pop ← initPopulation(p, popSize)     # up to popSize distinct local optima
+    iters ← 0
 
-    while now() − start < budget:
+    while now() − start < budget and |pop| ≥ 2:
         i1, i2 ← two distinct parents chosen uniformly from pop
         child  ← recombine(p, pop[i1], pop[i2], rng)
         if useLS:
@@ -99,20 +101,28 @@ initPopulation(p, 20):
     return pop
 ```
 
+The implementation caps initialization at 1,000 attempts for a target population of 20. If fewer
+distinct objective values are found, it prints a warning and continues with the smaller population;
+with fewer than two individuals it skips recombination. Population sizes and initialization warnings
+are not recorded in `results_task9.json`, so the saved results alone cannot confirm that every run
+reached 20 individuals. The parameter tables below give the configured target size.
+
 The first candidate of run `r` uses the seed `r · 1,000,003`, the same seed as the first start of MSLS
 and the initial solution of ILS and LNS for the same run index. So all methods in the experiment start
 from the same first local optimum for the same run number, and the rest is independent.
 
 Two individuals are considered copies if they have the **same objective value**. This is what the task
 allows ("you can compare the entire solution or the value of the objective function") and it is cheap
-to check with a hash set. The same rule is used in the main loop: a child with an objective already
-present in the population is rejected before it is compared with the worst individual.
+to check with a hash set. The trade-off is that two different tours with the same objective value are
+also treated as copies. This is permitted by the task; the frequency of such collisions was not measured.
+The same rule is used in the main loop: a child with an objective already present in the population is
+rejected before it is compared with the worst individual.
 
 ### 2.3 Parent selection and replacement
 
 Both parents are drawn with **uniform probability** from the population, without replacement, so a
-parent is never paired with itself. Every individual of the 20 has the same chance to be chosen,
-regardless of its objective.
+parent is never paired with itself. Every individual in the current population has the same chance
+to be chosen, regardless of its objective.
 
 The replacement is the standard steady-state "replace the worst" rule. The child is compared with the
 current worst member of the population; it enters the population only if it is strictly better. If it
@@ -120,9 +130,10 @@ is better, it always replaces the worst, even if it is still worse than most of 
 keeps the pressure towards better solutions while never increasing the population size.
 
 No additional diversity mechanism (for example an age penalty or a restart) was added in this
-implementation. The duplicate rejection and the steady-state replace-worst rule were enough to give
-good results in the experiments below, so the simpler version is reported. The limitations section
-mentions this.
+implementation. Operators 1 and 3 give competitive final objectives in the experiments below, while
+both Operator 2 variants are worse than ILS on average on both instances. Population diversity and
+progress over time were not logged, so these final results cannot establish whether premature
+convergence occurred or how effective the duplicate rejection was at maintaining diversity.
 
 ### 2.4 Operator 1: common subpaths and random fill
 
@@ -135,7 +146,7 @@ RecombineCommonSubpaths(p1, p2):
     subpaths    ← maximal chains built from commonEdges
                   (an isolated common node becomes a 1-node subpath)
 
-    need ← 100 − (number of common nodes)
+    need ← 100 − (number of common nodes)   # M = 100 = 50% of N = 200
     choose `need` random nodes not in commonNodes
     append each chosen node as a new 1-node subpath
 
@@ -144,6 +155,10 @@ RecombineCommonSubpaths(p1, p2):
     concatenate all subpaths into one tour
     return the tour
 ```
+
+The problem selects `M = 100` nodes, which is 50% of `N = 200`; in the task description "adding random
+nodes to obtain 50% of selected nodes" therefore means topping the child up to `M = 100` after all
+common nodes have been kept. The pseudocode writes this as `100 − (number of common nodes)`.
 
 The common edges can form several separate chains, because two tours usually agree on the order in
 some regions and differ elsewhere. Each chain is kept intact in both possible traversal directions,
@@ -169,9 +184,11 @@ RecombineLNSRepair(p1, p2):
     return ExtendAtBestRegretWeightedPosition(p, kept, cyclic = true, w = 0.5)
 ```
 
-Operator 2 starts from one parent (`p1`) and deletes every node that does not appear in the other
-parent. The remaining nodes keep their positions in the cyclic order of `p1`, so not only common
-subpaths but also the order and direction of the whole parent are preserved. The partial tour is then
+The parents are drawn as an ordered uniformly random pair `(i1, i2)` of distinct individuals, so
+either parent is equally likely to be the base `p1`. Operator 2 starts from that base and deletes
+every node that does not appear in the other parent. The remaining nodes keep their positions in the
+cyclic order of `p1`, so not only common subpaths but also the order and direction of the whole parent
+are preserved. The partial tour is then
 repaired with the same regret-weighted greedy heuristic (`RegretWeightedGreedyCycle`, weight 0.5) used
 as the LNS repair in Task 7. The repair inserts the missing nodes one at a time until the tour has
 100 nodes again.
@@ -182,12 +199,12 @@ We test two versions of this operator:
 * `HEA-Op2 (no LS)`: **no** local search in the main loop; local search is still used only to build
   the initial population, exactly as the task says.
 
-Operator 2 is more expensive per iteration than Operator 1, because every offspring has to be repaired
-by inserting up to 100 nodes greedily.
+Operator 2 performs greedy repair for every offspring, inserting up to 99 nodes after the nonempty
+partial tour is formed. This is a potential source of its higher observed cost per iteration.
 
 ### 2.6 Operator 3: our custom operator (common subpaths + greedy stitching)
 
-The task also asks for a custom recombination operator. We chose a modification of Operator 1, called
+The task optionally allows a custom recombination operator. We chose a modification of Operator 1, called
 `RecombineGreedySubpaths`.
 
 The first part is identical to Operator 1: find all common edges and common nodes, split them into
@@ -250,7 +267,7 @@ though the number of recombinations and the cost of one recombination differ bet
 * **20 runs per method per instance**, the same as in Reports 6–7. Run numbers in the tables are the
   zero-based run index (`iteration`) used by the solver.
 * HEA parameters, as required by the task:
-  * elite population size **20**;
+  * target elite population size **20** (initialization fallback described in section 2.2);
   * **steady-state** replacement: one child per iteration, replace the worst if the child is better;
   * **uniform** parent selection, two distinct parents;
   * **no copies** in the population: duplicates are rejected by objective value;
@@ -275,6 +292,12 @@ though the number of recombinations and the cost of one recombination differ bet
 * Total: 22 methods × 2 instances × 20 runs = **880 solutions**. The four HEA variants contribute 160;
   MSLS, ILS and LNS 320; the ten reference methods 400.
 * Times are measured around the strategy call only and come from one program run.
+* As in ILS and LNS, the clock starts before the initial solution is built. For the HEA this means the
+  time spent building the initial population is part of the budget. At roughly 1.9 ms per random-start
+  local search, 20 attempts would cost about 38 ms or 5% of the budget; rejected duplicates can require
+  extra attempts. This is an estimate from the single-start timings, since initialization was not
+  timed separately. ILS and LNS perform one initial local search (about 2 ms), so their initialization
+  is expected to leave more of the budget for the main loop.
 
 To reproduce:
 
@@ -309,8 +332,13 @@ run index: run `r` starts the construction from node `r`.
 `RandomSolution` is the scale baseline: 261,033.1 (242,577 – 276,911) on TSPA and 207,616.1
 (191,480 – 220,547) on TSPB. The two single-start local searches are the LM steepest search
 (76,334.5 and 52,900.7) and the full steepest search (76,301.1 and 52,834.2). The numbers for
-`RandomSolution`, MSLS and ILS are identical to Report 7, as expected: the seeds are the same and
-these methods are not affected by the small change of the budget on these instances.
+`RandomSolution` and MSLS are identical to Report 7, as expected: their seeds and the 400 fixed MSLS
+starts do not depend on the time budget. The per-run ILS objectives are also identical to Report 7,
+even though the wall-clock budget here is about 25% shorter. The number of local searches performed
+is close to Report 7 (about 10,005 against 10,147 on TSPA, and 9,948 against 10,128 on TSPB), so ILS
+performs a similar amount of work. This is consistent with faster execution in this experiment, but
+does not establish why every final objective agrees. `LNS-MultiSubpath+LS` changes slightly from
+Report 7 (TSPB 48,765.4 → 48,766.8); time-limited results can change when iteration counts change.
 
 ### 4.2 Objective values
 
@@ -352,20 +380,27 @@ The comparison with the single-trajectory methods:
   runs are below the ILS average. Its spread there is 513 against 627 for ILS.
 * **Operator 3 is the best method on TSPB and second on TSPA.** On TSPB its average 48,304.3 is 158.9
   units better than ILS (0.33%) and 462.4 better than `LNS-MultiSubpath+LS`. On TSPA its 71,628.1 is
-  84.5 better than ILS and 83.4 better than LNS. It is also the most consistent method: spread 319 on
-  TSPA and 443 on TSPB, and 14/20 and 18/20 runs are below the ILS average.
+  84.5 better than ILS and 83.4 better than LNS. It has the smallest spread on TSPB (443, against 513
+  for Operator 1 and 627 for ILS), but on TSPA its spread is 319, behind Operator 1 (275) and
+  `LNS-MultiSubpath+LS` (281). It has 14/20 and 18/20 runs below the ILS average on TSPA and TSPB;
+  Operator 1 reaches 19/20 on TSPA.
 * **Operator 2 is clearly the weakest HEA variant.** With local search it is 909.4 units worse than
   ILS on TSPA and 565.7 worse on TSPB; it still beats MSLS, but not ILS or the best LNS. Removing the
   local search after recombination makes it worse again: 72,842.6 / 49,346.2, only 0.95% / 1.50%
   below MSLS.
-* **HEA reaches the same best values as ILS, but more often.** The best single HEA run is 71,484 on
-  TSPA and 48,150 on TSPB, which are exactly the ILS best values. Neither ILS nor HEA found anything
-  better than these two objectives. However, `HEA-Op1+LS` reaches 71,484 in **5 of 20 runs**, while
-  ILS reaches it in only 1 of 20. On TSPB `HEA-Op3+LS` reaches 48,150 once, with a tour identical to
-  the best ILS tour (100 common nodes and 100 common edges). So the HEA does not change the best
-  known solution, but it finds it much more reliably.
+* **HEA matches the ILS best values, and on TSPA finds them more often.** The best single HEA run is
+  71,484 on TSPA and 48,150 on TSPB, which are exactly the ILS best values. Neither ILS nor HEA found
+  anything better than these two objectives. On TSPA `HEA-Op1+LS` reaches 71,484 in **5 of 20 runs**,
+  while ILS reaches it in only 1 of 20. On TSPB `HEA-Op3+LS` reaches 48,150 once (1 of 20), the same
+  frequency as ILS, with a tour identical to the best ILS tour (100 common nodes and 100 common
+  edges). The HEA does not improve the best objective observed in this experiment; on TSPA it reaches
+  that objective more often in these runs, while on TSPB its observed frequency matches ILS.
 
-The full ranking of the metaheuristics is:
+The ranking below describes the observed means of 20 runs per method and instance. Several gaps
+are small relative to the run-to-run ranges, and no confidence intervals or significance tests were
+computed. Best-value frequencies and ranges are descriptive evidence, not proof of a reliable
+ordering on future runs. A paired analysis by run index, which shares the first initial solution,
+would help quantify the uncertainty. The ranking of ILS, the best LNS variant and the HEA variants is:
 
 | Rank | TSPA.csv method | Avg | TSPB.csv method | Avg |
 |---:|---|---:|---|---:|
@@ -396,7 +431,7 @@ instance. The slight differences (for example 764.44 ms against 764.46 ms) are j
 which the clock check stops the loop. So the objective differences in section 4.2 are achieved for the
 same wall-clock time.
 
-The two local searches are the only other time-limited comparison points in the table: one LM descent
+The two single-start local searches are additional reference points in the table: one LM descent
 costs about 1.9 ms and one full steepest descent about 6.6 ms. The whole budget is about 0.75 s, so a
 single descent is a tiny part of it, and the budget is roughly the cost of 400 descents from MSLS.
 
@@ -423,22 +458,23 @@ so the table compares the HEA variants mostly with each other.
 
 The differences between operators are large and explain part of the objective results:
 
-* **Operator 3 performs the most recombinations: about 11,700 on TSPA and 12,100 on TSPB.** The greedy
-  stitching produces children that the local search improves faster, and the operator itself is cheap,
-  so 40–50% more iterations fit into the same budget than with Operator 1.
-* **Operator 1 performs about 8,000–8,200 recombinations.** Its children are random permutations of
-  common subpaths, so the local search has more work to do per child.
-* **Operator 2 performs only about 3,800–4,900 recombinations.** The LNS repair dominates the cost of
-  an iteration. Without local search it is about 20% faster (4,913 against 4,064 on TSPA), which shows
-  that the local search is a noticeable part of each Operator 2 iteration.
-* **LNS-MultiSubpath+LS performs only about 800 iterations** in the same budget, because one LNS
-  destroy–repair costs about 1 ms. The HEA with Operator 1 or 3 gets roughly ten times more iterations
-  than LNS in the same time, because recombination and local search are much cheaper than repairing 30
-  nodes greedily.
+* **Operator 3 performs the most recombinations: about 11,700 on TSPA and 12,100 on TSPB.** About 42%
+  more iterations fit into the same budget on TSPA and 52% more on TSPB than with Operator 1. Greedy
+  stitching may reduce the subsequent local-search work, but the stages were not timed separately.
+* **Operator 1 performs about 8,000–8,200 recombinations.** Its random ordering of common subpaths may
+  require more local-search work per child than Operator 3; this was not measured directly.
+* **Operator 2 performs only about 3,800–4,900 recombinations.** Without local search the iteration
+  count is 21% higher on TSPA (4,913 against 4,064), but only about 2% higher on TSPB (3,886 against
+  3,810), and its run-to-run range is much wider (2,183–10,818 on TSPB). Repair cost is a plausible
+  contributor, but these counts do not isolate its cost: removing local search also changes which
+  offspring enter the population and hence the parents used in later recombinations.
+* **LNS-MultiSubpath+LS performs only about 800 iterations** in the same budget, corresponding to
+  roughly 1 ms per iteration including destroy, repair and local search. Operators 1 and 3 perform
+  roughly ten to fifteen times more iterations. The timings do not separate the cost of each stage.
 
 The iteration ranges are also wider than the averages suggest (for example Operator 2 goes from 2,060
-to 7,603 on TSPB). This is because the time per recombination depends on the two parents: some pairs
-share many subpaths or produce a child that the local search improves in fewer steps than others.
+to 7,603 on TSPB). Parent similarity and the amount of local-search work are plausible contributors
+to this variation; neither was logged during the runs.
 
 ### 4.5 The recombination operators
 
@@ -459,18 +495,19 @@ Some observations:
    TSPA Operator 1 is slightly better (71,532.1 against 71,628.1); on TSPB Operator 3 is better
    (48,304.3 against 48,463.5). Both beat ILS on average on both instances, except for the tiny
    0.3-unit loss of Operator 1 on TSPB.
-2. **Operator 2 is much worse, and the low number of recombinations is the main reason.** The greedy
-   repair is so expensive that only about 4,000 iterations fit into the budget, against 8,000–12,000
-   for Operators 1 and 3. Even with local search, each child is close to a single parent, so the
-   population explores more slowly. The version without local search is worse by another 220 units on
-   TSPA and 317 on TSPB, which confirms that local search after recombination is valuable here as well.
-3. **Local search after recombination helps both variants that were tested with and without it.** For
+2. **Operator 2 has worse objectives and fewer recombinations.** About 4,000 iterations fit into the
+   budget, against 8,000–12,000 for Operators 1 and 3. Repair cost and the stronger preservation of
+   one parent's order are possible explanations for its weaker results; the experiment does not
+   isolate their effects. The version without local search is worse by another 220 units on TSPA and
+   317 on TSPB.
+3. **Local search after recombination improves the observed results for Operator 2.** For
    Operator 2 it improves the average by 220.6 units (0.30%) on TSPA and 317.3 (0.64%) on TSPB. It
    also makes every returned solution a full local optimum, as section 4.7 shows.
-4. **The custom Operator 3 is worth the extra code.** It is the best method on TSPB, the second best
-   on TSPA, and the most stable one (smallest spread on both instances). The greedy stitching is a
-   small change compared with Operator 1, and it improves TSPB by 159.2 units on average while costing
-   nothing in time.
+4. **The custom Operator 3 is worth the extra code.** It is the best method on TSPB and the second
+   best on TSPA, and it has the smallest spread on TSPB (443); on TSPA its spread (319) is slightly
+   wider than Operator 1's (275). The greedy stitching is a small change compared with Operator 1:
+   within the same time budget it performs about 42% more iterations on TSPA and 52% more on TSPB. It
+   improves TSPB by 159.2 units on average, at the cost of 96.0 units on TSPA.
 
 ### 4.6 Objective components
 
@@ -514,6 +551,8 @@ exchanges and all 2-opt exchanges) and checks that it is non-negative.
 | TSPA.csv | RandomStartSteepestEdgesLM | 20 | 20/20 |
 | TSPA.csv | MSLS | 20 | 20/20 |
 | TSPA.csv | ILS | 20 | 20/20 |
+| TSPA.csv | LNS-RandomNodes+LS | 20 | 20/20 |
+| TSPA.csv | LNS-SingleSubpath+LS | 20 | 20/20 |
 | TSPA.csv | LNS-MultiSubpath+LS | 20 | 20/20 |
 | TSPA.csv | HEA-Op1+LS | 20 | 20/20 |
 | TSPA.csv | HEA-Op2+LS | 20 | 20/20 |
@@ -522,13 +561,15 @@ exchanges and all 2-opt exchanges) and checks that it is non-negative.
 | TSPB.csv | RandomStartSteepestEdgesLM | 20 | 20/20 |
 | TSPB.csv | MSLS | 20 | 20/20 |
 | TSPB.csv | ILS | 20 | 20/20 |
+| TSPB.csv | LNS-RandomNodes+LS | 20 | 20/20 |
+| TSPB.csv | LNS-SingleSubpath+LS | 20 | 20/20 |
 | TSPB.csv | LNS-MultiSubpath+LS | 20 | 20/20 |
 | TSPB.csv | HEA-Op1+LS | 20 | 20/20 |
 | TSPB.csv | HEA-Op2+LS | 20 | 20/20 |
 | TSPB.csv | HEA-Op3+LS (ours) | 20 | 20/20 |
 
-All 320 checked solutions are full local optima. For the HEA with local search this confirms that the
-returned best individual is built only from initial local optima and local-search-improved children.
+All 400 checked solutions are full local optima. For the HEA with local search this is consistent with
+returning the best individual from initial local optima and local-search-improved children.
 The variant without local search is not expected to pass:
 
 | Instance | Method | Full local optima |
@@ -568,8 +609,9 @@ the local search after recombination fixes.
 The best HEA runs on TSPA (`HEA-Op1+LS`, run 0) and TSPB (`HEA-Op3+LS`, run 10) have the same
 objectives as the best ILS runs (71,484 and 48,150). On TSPA the two best solutions use the same 100
 nodes and share 96 of the 100 undirected edges; on TSPB the best HEA and ILS tours are identical
-(100 common nodes and 100 common edges). This shows that the HEA and ILS converge to the same good
-region, and the HEA simply reaches it in more runs.
+(100 common nodes and 100 common edges). This suggests that the HEA and ILS reach the same good
+region; on TSPA the HEA reaches the best value more often (5/20 against 1/20 for ILS), while on TSPB
+the observed frequency matches ILS (1/20 each).
 
 ### 4.9 Best solutions as lists of nodes
 
@@ -624,8 +666,8 @@ Objective ranges over the 20 runs for both instances. The HEA variants are drawn
 
 ![Objective ranges — both instances](report/figures_task9/objective_ranges.png)
 
-Number of steady-state recombinations of the HEA variants. Operator 3 fits in about 40% more iterations
-than Operator 1, and Operator 2 with the LNS repair fits in the fewest.
+Number of steady-state recombinations of the HEA variants. Operator 3 fits in about 42% more iterations
+on TSPA and 52% more on TSPB than Operator 1, and Operator 2 with the LNS repair fits in the fewest.
 
 ![Number of recombinations of the HEA variants](report/figures_task9/iterations.png)
 
@@ -659,7 +701,7 @@ The course-provided **`Solution checker.xlsx`** can also be run through
 Reports 1–7. On the machine used for this report LibreOffice with the `uno` module was not installed,
 so the workbook check itself was not re-run; the independent Python recomputation above covers the same
 feasibility and arithmetic questions. The separate local-optimum check in section 4.7 is also
-independent and passes 320/320 for the methods that finish with local search.
+independent and passes 400/400 for the methods that finish with local search.
 
 ## 6. Source code
 
@@ -687,44 +729,57 @@ initial population, parent selection, duplicate rejection and replacement; they 
 
 ## 7. Conclusions
 
-1. **The HEA beats ILS and LNS on average, with two of the three operators.** `HEA-Op1+LS` is the best
+1. **Operators 1 and 3 give the best observed HEA averages.** `HEA-Op1+LS` is the best
    method on TSPA (71,532.1, 180.6 units or 0.25% better than ILS), and `HEA-Op3+LS` is the best on
    TSPB (48,304.3, 158.9 units or 0.33% better than ILS and 462.4 better than the best LNS variant).
-   Operator 3 also beats ILS on TSPA by 84.5 units, and Operator 1 ties ILS on TSPB (0.3 units).
-2. **The HEA finds the same best solutions as ILS, but much more often.** The best HEA objective is
-   71,484 on TSPA and 48,150 on TSPB, exactly the ILS best values; the TSPB best tour is identical to
-   the ILS best tour. On TSPA `HEA-Op1+LS` reaches 71,484 in 5 of 20 runs, whereas ILS reaches it in
-   1 of 20. So the gain of the HEA is mainly reliability and average quality, not a better final answer.
+   Operator 3 also beats ILS on TSPA by 84.5 units, and Operator 1 is nearly tied with ILS on TSPB
+   (0.3 units worse). These are rankings of the observed means; statistical uncertainty was not assessed.
+2. **The HEA matches the ILS best solutions; on TSPA it finds them much more often.** The best HEA
+   objective is 71,484 on TSPA and 48,150 on TSPB, exactly the ILS best values; the TSPB best tour is
+   identical to the ILS best tour. On TSPA `HEA-Op1+LS` reaches 71,484 in 5 of 20 runs, whereas ILS
+   reaches it in 1 of 20. On TSPB `HEA-Op3+LS` matches 48,150 once (1 of 20), the same frequency as
+   ILS. The observed gains are in average quality and, on TSPA, the frequency of reaching the best
+   objective. These frequencies are estimates from 20 runs per method.
 3. **Operator 1 and Operator 3 both work well, and the difference between them is small and
    instance-dependent.** Operator 1 wins on TSPA, Operator 3 wins on TSPB. Operator 3 is the most
-   stable (spread 319 and 443 against 275 and 513 for Operator 1, and 748 and 627 for ILS) and fits
-   the most recombinations into the budget because its greedy stitching gives the local search an
-   easier starting point.
-4. **Operator 2 is the weakest variant.** It preserves the whole order and direction of one parent, but
-   the greedy LNS repair makes every iteration expensive: only about 4,000 recombinations fit into the
-   budget, against 8,000–12,000 for Operators 1 and 3. Its average is 909.4 units worse than ILS on
-   TSPA and 565.7 worse on TSPB. Repair-based recombination is therefore not competitive here at this
-   population size and time budget.
-5. **Local search after recombination helps a lot and is worth its cost.** Removing it from Operator 2
-   makes the average worse by 220.6 units on TSPA and 317.3 on TSPB, even though it increases the
-   number of iterations by about 20%. All 320 solutions of the methods that finish with local search
-   are full local optima; without local search in the main loop only 6/20 and 1/20 are local optima.
-6. **The steady-state population without extra diversity mechanisms already works well.** We did not
-   add any age penalty, restart or crowding; the duplicate rejection by objective value and the
-   replace-worst rule were enough to beat the single-trajectory methods. One caveat is that the
-   population diversity during the run was not logged, so it is hard to say how close the population
-   got to convergence or how much the duplicate check actually prevented.
+   stable on TSPB (spread 443, against 513 for Operator 1 and 627 for ILS); on TSPA Operator 1 has the
+   smallest spread (275, against 319 for Operator 3 and 748 for ILS). Operator 3 fits the most
+   recombinations into the budget. Easier local searches after greedy stitching are a possible
+   explanation, but recombination and local search were not timed separately.
+4. **Operator 2 is the weakest variant in these experiments.** Only about 4,000 recombinations fit
+   into the budget, against 8,000–12,000 for Operators 1 and 3. With local search its average is 909.4
+   units worse than ILS on TSPA and 565.7 worse on TSPB. This particular repair-based operator is
+   not competitive here at this population size and time budget; the experiment does not isolate
+   the effects of repair cost and preservation of one parent's order.
+5. **Local search after recombination improves Operator 2's observed average.** Removing it from Operator 2
+   makes the average worse by 220.6 units on TSPA and 317.3 on TSPB, even though removing it increases
+   the number of iterations by about 21% on TSPA and 2% on TSPB. All 400 solutions of the methods that
+   finish with local search are full local optima; without local search in the main loop only 6/20
+   and 1/20 are local optima.
+6. **The effect of diversity preservation remains unmeasured.** We did not add any age penalty,
+   restart or crowding. Operators 1 and 3 are competitive with the single-trajectory methods, while
+   both Operator 2 variants are worse than ILS on average on both instances. Final objectives cannot
+   establish whether premature convergence occurred, because population diversity and progress over
+   time were not logged. Logging pairwise common edges, objective spread and accepted replacements
+   over time would help assess convergence and the effect of duplicate rejection.
 7. **The HEA keeps the cheap-node profile of ILS, not the short-tour profile of LNS.** On TSPA
    `HEA-Op1+LS` is almost the same as ILS in both components, while LNS gets a similar objective by a
    much shorter tour and a much more expensive set of nodes. On TSPB `HEA-Op3+LS` has the cheapest
    node set of all compared methods (29,441.3), which is where its advantage comes from.
-8. **Practical recommendation.** For these instances, `HEA-Op3+LS` is the best overall choice: best on
-   TSPB, second on TSPA, the most consistent, and simple enough (subpath extraction plus greedy
-   stitching) to implement on top of the replay of Task 5 local search. If only the best TSPA average
-   matters, `HEA-Op1+LS` is slightly better there. ILS remains a very strong and much simpler baseline.
-9. **Limitations.** Only the required population size 20, uniform selection and one regret weight (0.5)
-   were used. No diversity preservation mechanism was added or measured. The time budget is
-   machine-dependent: it was 764.41 ms / 752.26 ms in this run, against about 1.03 s / 1.00 s in
+8. **Practical recommendation for these runs.** `HEA-Op3+LS` is a promising choice across these two
+   instances: best observed average on TSPB, second on TSPA, and the smallest observed range on TSPB
+   (443). If the TSPA average and range matter more, `HEA-Op1+LS` performs better there (71,532.1,
+   range 275). These results do not establish an overall winner beyond the tested instances and runs.
+   ILS remains a strong and much simpler baseline.
+9. **Limitations.** Only the configured population target 20, uniform selection and one regret weight (0.5)
+   were used. Actual initial population sizes were not exported, and the initialization attempt cap
+   permits smaller populations. No extra diversity mechanism was tested, and diversity was not
+   measured. The comparisons use 20 runs on each of two instances, without confidence intervals or
+   significance tests. The time budget is machine-dependent: it was 764.41 ms / 752.26 ms in this run,
+   against about 1.03 s / 1.00 s in
    Report 7, so the small differences between time-limited methods could change on another machine or
-   toolchain. The Excel workbook checker was not re-run because LibreOffice was unavailable in this
-   environment; the independent Python recomputation checked all 880 runs instead.
+   toolchain. The budget includes initialization; 20 initial local searches are estimated to cost
+   about 38 ms (~5%), with extra attempts needed if objective values repeat. Initialization and
+   recombination stages were not timed separately. The Excel workbook checker was not re-run because
+   LibreOffice was unavailable in this environment; the independent Python recomputation checked
+   all 880 runs instead.
