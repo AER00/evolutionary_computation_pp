@@ -11,6 +11,7 @@ import (
 
 	"OE/solver"
 	"OE/task1"
+	"OE/task10"
 	"OE/task2"
 	"OE/task3"
 	"OE/task5"
@@ -46,6 +47,10 @@ func main() {
 		"regret weight of the LNS repair operator (best value from the greedy assignment)")
 	construction := flag.Bool("construction", false,
 		"also benchmark the construction heuristics (used as the Task 6/7 reference)")
+	islands := flag.Int("islands", task10.DefaultIslands,
+		"number of islands (threads) of the Task 10 algorithm")
+	interval := flag.Int("migration-interval", task10.DefaultInterval,
+		"recombinations between migrations in the Task 10 algorithm")
 
 	flag.Parse()
 
@@ -55,6 +60,10 @@ func main() {
 	}
 	if *regretWeight < 0 || *regretWeight > 1 {
 		fmt.Fprintln(os.Stderr, "error: -regret-weight must be in [0, 1]")
+		os.Exit(2)
+	}
+	if *islands < 2 || *interval < 1 {
+		fmt.Fprintln(os.Stderr, "error: -islands must be at least 2 and -migration-interval at least 1")
 		os.Exit(2)
 	}
 
@@ -94,7 +103,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	metaResults, iterCounts, err := runMetaheuristics(paths, *repeat, *mslsStarts, *regretWeight)
+	metaResults, iterCounts, err := runMetaheuristics(paths, *repeat, *mslsStarts, *regretWeight,
+		*islands, *interval)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -171,7 +181,7 @@ func printSolution(res solver.Result) {
 }
 
 // runJSON is one run as written to the -json file. Mirrors solver.Result but flattens duration to ms.
-// LSRuns holds the number of main-loop iterations for ILS (local search runs) and LNS.
+// LSRuns holds the number of main-loop iterations of the time-limited methods.
 type runJSON struct {
 	Strategy  string  `json:"strategy"`
 	Instance  string  `json:"instance"`
@@ -227,8 +237,7 @@ func printTable(groups []*group) {
 }
 
 // iterCounts holds the number of main-loop iterations of every run of one
-// time-limited strategy on one instance (local search runs for ILS,
-// destroy-repair iterations for LNS).
+// time-limited strategy on one instance.
 type iterCounts struct {
 	strategy string
 	instance string
@@ -242,10 +251,12 @@ type timeLimited struct {
 	counts   func() []int
 }
 
-// runMetaheuristics runs MSLS first and then ILS and the six LNS variants on
-// every instance. The time limit of ILS and LNS on an instance is the average
-// running time of MSLS on that instance.
-func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64) ([]solver.Result, []iterCounts, error) {
+// runMetaheuristics runs MSLS first and then all time-limited methods on every
+// instance. Their time limit on an instance is the average running time of MSLS
+// on that instance. The only exception is the equal-CPU-time reference, a single
+// island that gets islands times that limit.
+func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64,
+	islands, interval int) ([]solver.Result, []iterCounts, error) {
 	var results []solver.Result
 	var counts []iterCounts
 
@@ -288,6 +299,17 @@ func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64)
 			methods = append(methods, timeLimited{h, h.Iterations})
 		}
 
+		// Island model (Task 10): with migration, without it, and one island
+		// with the same total CPU time.
+		single := task10.NewIslandHEA(1, 0, regretWeight, time.Duration(islands)*budget)
+		for _, s := range []*task10.IslandHEA{
+			task10.NewIslandHEA(islands, interval, regretWeight, budget),
+			task10.NewIslandHEA(islands, 0, regretWeight, budget),
+			single,
+		} {
+			methods = append(methods, timeLimited{s, s.Iterations})
+		}
+
 		for _, m := range methods {
 			res, err := solver.Benchmark([]solver.Strategy{m.strategy}, []string{path}, repeat)
 			if err != nil {
@@ -317,7 +339,7 @@ func averageTime(results []solver.Result) time.Duration {
 }
 
 // printIterations reports the number of main-loop iterations per run
-// (ILS: local search runs; LNS: destroy-repair iterations).
+// (island model: recombinations summed over all islands).
 func printIterations(all []iterCounts) {
 	fmt.Println("\nNumber of main-loop iterations")
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
