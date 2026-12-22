@@ -2,6 +2,7 @@ package task10
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"OE/solver"
@@ -19,6 +20,8 @@ const (
 
 // IslandHEA is the island-model HEA stopping after a time budget.
 type IslandHEA struct {
+	// Label is an optional remark appended to the name.
+	Label string
 	name  string
 	cfg   config
 	iters []int
@@ -31,27 +34,42 @@ var _ solver.Strategy = (*IslandHEA)(nil)
 // An interval of 0 disables migration.
 func NewIslandHEA(islands, interval int, regretWeight float64, budget time.Duration) *IslandHEA {
 	islands = max(islands, 1)
-	name := fmt.Sprintf("IslandHEA-k%d-M%d", islands, interval)
+	all := []struct {
+		name string
+		op   task9.RecombineOp
+	}{
+		{"Op1", task9.RecombineCommonSubpaths},
+		{"Op2", task9.RecombineLNSRepair(regretWeight)},
+		{"Op3", task9.RecombineGreedySubpaths},
+	}
+
+	ops := make([]task9.RecombineOp, len(all))
+	for i, o := range all {
+		ops[i] = o.op
+	}
+	// One entry per island, in island order.
+	used := make([]string, islands)
+	for i := range used {
+		used[i] = all[i%len(all)].name
+	}
+
+	migration := fmt.Sprintf("M%d", interval)
 	if interval <= 0 || islands == 1 {
-		name = fmt.Sprintf("IslandHEA-k%d-nomigration", islands)
+		migration = "nomigration"
 	}
 	return &IslandHEA{
-		name: name,
+		name: fmt.Sprintf("IslandHEA[%s]+LS-k%d-%s", strings.Join(used, ","), islands, migration),
 		cfg: config{
 			islands:  islands,
 			popSize:  DefaultPopSize,
 			interval: interval,
 			budget:   budget,
-			ops: []task9.RecombineOp{
-				task9.RecombineCommonSubpaths,
-				task9.RecombineLNSRepair(regretWeight),
-				task9.RecombineGreedySubpaths,
-			},
+			ops:      ops,
 		},
 	}
 }
 
-func (s *IslandHEA) Name() string { return s.name }
+func (s *IslandHEA) Name() string { return s.name + s.Label }
 
 func (s *IslandHEA) Solve(p *solver.Problem, iteration int) []int {
 	path, n := runIslands(p, s.cfg, iteration)

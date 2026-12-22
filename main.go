@@ -302,6 +302,7 @@ func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64,
 		// Island model (Task 10): with migration, without it, and one island
 		// with the same total CPU time.
 		single := task10.NewIslandHEA(1, 0, regretWeight, time.Duration(islands)*budget)
+		single.Label = fmt.Sprintf(" (budget x%d)", islands)
 		for _, s := range []*task10.IslandHEA{
 			task10.NewIslandHEA(islands, interval, regretWeight, budget),
 			task10.NewIslandHEA(islands, 0, regretWeight, budget),
@@ -309,6 +310,16 @@ func runMetaheuristics(paths []string, repeat, starts int, regretWeight float64,
 		} {
 			methods = append(methods, timeLimited{s, s.Iterations})
 		}
+
+		// Best previous method of the instance with the same total CPU time as
+		// the islands.
+		name, op, tag := "Op1-CommonSubpaths", task9.RecombineOp(task9.RecombineCommonSubpaths), "TSPA"
+		if strings.Contains(path, "TSPB") {
+			name, op, tag = "Op3-GreedySubpaths(ours)", task9.RecombineGreedySubpaths, "TSPB"
+		}
+		h := task9.NewHEA(name, op, true, time.Duration(islands)*budget)
+		h.Label = fmt.Sprintf(" (%s best, budget x%d)", tag, islands)
+		methods = append(methods, timeLimited{h, h.Iterations})
 
 		for _, m := range methods {
 			res, err := solver.Benchmark([]solver.Strategy{m.strategy}, []string{path}, repeat)

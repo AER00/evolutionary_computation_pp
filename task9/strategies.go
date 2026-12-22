@@ -14,6 +14,7 @@ const DefaultPopSize = 20
 
 // HEA is a steady-state Hybrid Evolutionary Algorithm stopping after Budget.
 type HEA struct {
+	Label       string // optional remark appended to the name
 	OpName      string
 	RecombineOp RecombineOp
 	UseLS       bool
@@ -36,9 +37,9 @@ var _ solver.Strategy = (*HEA)(nil)
 
 func (s *HEA) Name() string {
 	if s.UseLS {
-		return fmt.Sprintf("HEA-%s+LS", s.OpName)
+		return fmt.Sprintf("HEA-%s+LS%s", s.OpName, s.Label)
 	}
-	return fmt.Sprintf("HEA-%s", s.OpName)
+	return fmt.Sprintf("HEA-%s%s", s.OpName, s.Label)
 }
 
 func (s *HEA) Solve(p *solver.Problem, iteration int) []int {
